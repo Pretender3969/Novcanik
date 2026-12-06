@@ -155,6 +155,7 @@ function subscribeAll() {
 
 const SYNC_KEY = 'kt-sync';
 const SYNC_LAST = 'kt-sync-last';
+const RECEIPT_KEY = 'kt-receipt-proxy';
 
 function syncError(e) {
   if (e?.status === 401) return 'token ne važi ili je istekao';
@@ -174,6 +175,8 @@ function bootLocal() {
   platform.store = store;
   platform.syncConfig = () => { try { return JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); } catch { return null; } };
   platform.setSyncConfig = (c) => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(c)); } catch {} };
+  platform.receiptProxy = () => { try { return localStorage.getItem(RECEIPT_KEY) || ''; } catch { return ''; } };
+  platform.setReceiptProxy = (v) => { try { if (v) localStorage.setItem(RECEIPT_KEY, v); else localStorage.removeItem(RECEIPT_KEY); } catch {} };
   try { platform.syncState.last = Number(localStorage.getItem(SYNC_LAST)) || null; } catch {}
   platform.runSync = (loud = false) => {
     const cfg = platform.syncConfig();

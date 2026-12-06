@@ -2,7 +2,7 @@
 import { mergeCollection } from '../sync.js';
 import { h } from './dom.js';
 
-const draft = { owner: null, repo: null, token: '' };
+const draft = { owner: null, repo: null, token: '', proxy: null };
 
 function timeLabel(ts) {
   if (!ts) return 'nikad';
@@ -78,12 +78,33 @@ export function renderSettings(ctx) {
       h('label', { class: 'ghost filebtn' }, 'Uvezi fajl',
         h('input', { id: 'import-file', type: 'file', accept: 'application/json,.json', hidden: true, onchange: importFile }))));
 
+  if (draft.proxy === null) draft.proxy = p.receiptProxy?.() ?? '';
+  const reader = h('section', { class: 'panel' },
+    h('h2', {}, 'Čitanje računa (QR)'),
+    h('p', { class: 'hint' }, p.receiptProxy?.()
+      ? 'Podešeno. Dugme „Skeniraj račun“ čita stavke i cene sa QR koda fiskalnog računa.'
+      : 'Upiši adresu svog čitača računa (Cloudflare Worker), npr. https://racuni.tvoje-ime.workers.dev'),
+    h('form', {
+      class: 'add-income',
+      onsubmit: (e) => {
+        e.preventDefault();
+        const v = draft.proxy.trim();
+        if (v && !/^https:\/\/\S+$|^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(v)) { ctx.toast('Adresa mora da počinje sa https://'); return; }
+        p.setReceiptProxy(v);
+        ctx.toast(v ? 'Čitač računa je sačuvan.' : 'Čitač računa je isključen.');
+        ctx.render();
+      },
+    },
+    h('label', { class: 'eyebrow', for: 'receipt-proxy' }, 'Adresa čitača'),
+    h('input', { id: 'receipt-proxy', type: 'url', value: draft.proxy, autocomplete: 'off', autocapitalize: 'off', placeholder: 'https://…workers.dev', oninput: (e) => { draft.proxy = e.target.value; } }),
+    h('div', { class: 'entry-actions' }, h('button', { type: 'submit', class: 'primary' }, 'Sačuvaj'))));
+
   const voice = h('section', { class: 'panel' },
     h('h2', {}, 'Glas'),
     h('p', { class: 'hint' }, ctx.state.caps.dictation
       ? 'Dugme „Diktiraj“ koristi prepoznavanje govora iz Chrome-a, na srpskom. Prvi put će tražiti dozvolu za mikrofon.'
       : 'Ovaj pregledač nema prepoznavanje govora. Koristi mikrofon na tastaturi ili otvori aplikaciju u Chrome-u.'));
 
-  return h('div', { class: 'stack' }, sync, voice, backup,
+  return h('div', { class: 'stack' }, sync, reader, voice, backup,
     h('button', { type: 'button', class: 'link', onclick: () => ctx.setTab('home') }, '← Nazad'));
 }
