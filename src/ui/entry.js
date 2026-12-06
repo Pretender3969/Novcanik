@@ -1,6 +1,7 @@
 // Brzi unos: tekst ili glas → kartice za potvrdu → kupovine.
 import { parseEntry, toBaseQty, suggestUnit, matchBill, looksLikeBill, matchItem } from '../parser.js';
 import { receiptLink, receiptLines, receiptDate, matchName } from '../receipt.js';
+import { decodeCanvas, decodeImage, toCanvas } from '../qr.js';
 import { monthKey } from '../totals.js';
 import { normalize } from '../normalize.js';
 import { formatRSD } from '../format.js';
@@ -134,41 +135,82 @@ export function createEntry(ctx, slot) {
     }
   }
 
-  async function scan() {
-    const Detector = window.BarcodeDetector;
-    const formats = Detector ? await Detector.getSupportedFormats?.().catch(() => []) : [];
-    if (!Detector || !formats?.includes('qr_code') || !navigator.mediaDevices?.getUserMedia) {
-      ctx.toast('Ovaj telefon ne skenira u aplikaciji. Skeniraj QR kamerom, kopiraj link i nalepi ga ovde.');
-      text.focus();
-      return;
+  // Skener: kamera uživo (isečak sredine u punoj rezoluciji), ili fotografija računa.
+  const photoInput = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, onchange: readPhoto });
+  slot.append(photoInput);
+  let closeScanner = null;
+
+  function found(texts) {
+    const link = texts.map(receiptLink).find(Boolean);
+    if (link) { closeScanner?.(); navigator.vibrate?.(60); loadReceipt(link); return true; }
+    if (texts.length) ctx.toast('To nije QR kod fiskalnog računa.');
+    return false;
+  }
+
+  async function readPhoto(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    closeScanner?.();
+    go.disabled = true; go.textContent = 'Tražim QR…';
+    try {
+      const texts = await decodeImage(file);
+      if (!found(texts) && !texts.length) ctx.toast('Na slici nije pronađen QR kod. Slikaj samo QR kod, izbliza i oštro.');
+    } catch (err) {
+      console.error(err);
+      ctx.toast('Slika nije pročitana. Probaj ponovo.');
+    } finally {
+      if (!busy) { go.disabled = false; go.textContent = 'Protumači'; }
     }
+  }
+
+  async function scan() {
+    if (!navigator.mediaDevices?.getUserMedia) { photoInput.click(); return; }
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
     } catch {
-      ctx.toast('Aplikacija nema dozvolu za kameru. Dozvoli je u podešavanjima pregledača.');
+      ctx.toast('Nema dozvole za kameru, pa otvaram slikanje.');
+      photoInput.click();
       return;
     }
-    const detector = new Detector({ formats: ['qr_code'] });
+    const track = stream.getVideoTracks()[0];
+    try {
+      const cap = track.getCapabilities?.() ?? {};
+      const adv = {};
+      if (cap.focusMode?.includes('continuous')) adv.focusMode = 'continuous';
+      if (cap.zoom && cap.zoom.max >= 1.5) adv.zoom = Math.min(2, cap.zoom.max);
+      if (Object.keys(adv).length) await track.applyConstraints({ advanced: [adv] });
+    } catch {}
     const video = h('video', { autoplay: true, muted: true, playsinline: true });
     video.srcObject = stream;
+    const status = h('p', { class: 'scan-hint' }, 'Stavi QR kod sa dna računa u okvir');
     let open = true;
-    const close = () => { open = false; stream.getTracks().forEach((t) => t.stop()); overlay.remove(); };
+    const close = () => { if (!open) return; open = false; closeScanner = null; stream.getTracks().forEach((t) => t.stop()); overlay.remove(); };
+    closeScanner = close;
     const overlay = h('div', { class: 'scanner', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Skeniranje računa' },
       video,
       h('div', { class: 'scan-frame', 'aria-hidden': 'true' }),
-      h('p', { class: 'scan-hint' }, 'Uperi kameru u QR kod na dnu računa'),
-      h('button', { type: 'button', class: 'ghost scan-cancel', onclick: close }, 'Zatvori'));
+      status,
+      h('div', { class: 'scan-actions' },
+        h('button', { type: 'button', class: 'ghost', onclick: close }, 'Zatvori'),
+        h('button', { type: 'button', class: 'primary', onclick: () => photoInput.click() }, 'Slikaj račun')));
     document.body.append(overlay);
     await video.play().catch(() => {});
+    const canvas = document.createElement('canvas');
+    const started = Date.now();
+    let n = 0;
     while (open) {
-      try {
-        const codes = await detector.detect(video);
-        const link = codes.map((c) => receiptLink(c.rawValue)).find(Boolean);
-        if (link) { close(); navigator.vibrate?.(60); loadReceipt(link); return; }
-        if (codes.length) ctx.toast('To nije QR kod fiskalnog računa.');
-      } catch {}
-      await new Promise((r) => setTimeout(r, 250));
+      const vw = video.videoWidth, vh = video.videoHeight;
+      if (vw && vh) {
+        const side = Math.min(vw, vh) * 0.85;
+        // naizmenično: brzo (ugrađeni čitač) i temeljno (jsQR) na isečku sredine
+        const slow = n++ % 3 === 2;
+        const texts = await decodeCanvas(toCanvas(video, (vw - side) / 2, (vh - side) / 2, side, side, slow ? 900 : 1400, canvas), { slow }).catch(() => []);
+        if (!open || found(texts)) return;
+        if (Date.now() - started > 8000) status.textContent = 'Ne uspeva? Udalji telefon ~15 cm da kamera izoštri, ili dodirni „Slikaj račun“.';
+      }
+      await new Promise((r) => setTimeout(r, 120));
     }
   }
 

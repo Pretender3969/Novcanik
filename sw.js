@@ -1,5 +1,5 @@
 // Keš aplikacije, da radi i bez interneta. Verzija se menja sa svakim build-om.
-const CACHE = 'kt-f219ed0518';
+const CACHE = 'kt-26c6fa514a';
 const FILES = [
  "./",
  "index.html",
@@ -16,6 +16,7 @@ const FILES = [
  "src/planning.js",
  "src/platform/local-store.js",
  "src/platform/speech.js",
+ "src/qr.js",
  "src/receipt.js",
  "src/store.js",
  "src/sync.js",
@@ -27,7 +28,8 @@ const FILES = [
  "src/ui/home.js",
  "src/ui/kitchen.js",
  "src/ui/purchases.js",
- "src/ui/settings.js"
+ "src/ui/settings.js",
+ "src/vendor/jsQR.js"
 ];
 
 self.addEventListener('install', (e) => {
