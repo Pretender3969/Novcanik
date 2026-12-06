@@ -1,5 +1,5 @@
 // Brzi unos: tekst ili glas → kartice za potvrdu → kupovine.
-import { parseEntry, toBaseQty, suggestUnit, matchBill, looksLikeBill, matchItem } from '../parser.js';
+import { parseEntry, toBaseQty, suggestUnit, matchBill, looksLikeBill, matchItem, suggestCategory } from '../parser.js';
 import { receiptLink, receiptLines, receiptDate, matchName } from '../receipt.js';
 import { decodeCanvas, decodeImage, toCanvas, photoToDataUrl } from '../qr.js';
 import { monthKey } from '../totals.js';
@@ -98,7 +98,7 @@ export function createEntry(ctx, slot) {
     if (link) { loadReceipt(link); return; }
     receipt = null;
     const r = parseEntry(text.value, state.rows.items);
-    lines = r.lines.map((l) => withKind({ ...l, newCategory: '' }));
+    lines = r.lines.map((l) => withKind({ ...l, newCategory: guessCategory(l) }));
     confident = r.confident;
     if (!lines.length) ctx.toast('Upiši bar jednu stavku, npr. „hleb 80“.');
     drawCards();
@@ -151,12 +151,14 @@ export function createEntry(ctx, slot) {
     readReceiptText(file); // QR nije čitljiv: čita se tekst računa
   }
 
+  const guessCategory = (l) => (l.itemId ? '' : suggestCategory(l.name, state.rows.items, state.rows.categories));
+
   function applyReceipt(r) {
     if (!r.valid) { ctx.toast('Poreska kaže da ovaj račun nije ispravan.'); return; }
     if (r.refund) { ctx.toast('Ovo je račun za povraćaj novca; ne upisujem ga kao kupovinu.'); return; }
     if (r.type !== 0) { ctx.toast('Ovo nije račun o prometu (kopija, predračun ili obuka); ne upisujem ga.'); return; }
     if (r.number && state.rows.purchases.some((p) => p.receipt === r.number)) { ctx.toast('Ovaj račun je već upisan.'); return; }
-    lines = receiptLines(r, state.rows.items).map((l) => ({ ...l, newCategory: '', kind: 'kupovina', billId: '', recurring: true }));
+    lines = receiptLines(r, state.rows.items).map((l) => ({ ...l, newCategory: guessCategory(l), kind: 'kupovina', billId: '', recurring: true }));
     if (!lines.length) { ctx.toast(r.ocr ? 'Na slici nisu pronađene stavke. Slikaj ceo račun, ravno i oštro.' : 'Na računu nema stavki sa cenom.'); return; }
     receipt = { number: r.number, shop: r.shop, total: Number(r.total) || 0, ocr: Boolean(r.ocr) };
     date = receiptDate(r.time, today());

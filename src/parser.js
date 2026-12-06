@@ -17,7 +17,7 @@ const toNum = (s) => Number(s.replace(',', '.'));
 // Voće i povrće se meri (kg); sve ostalo bez jedinice je komad.
 const PRODUCE = ['krompir', 'paradajz', 'paprik', 'krastav', 'luk', 'kupus', 'sargarep', 'tikvic', 'patlidzan',
   'karfiol', 'brokol', 'spanac', 'blitv', 'cvekl', 'celer', 'jabuk', 'krusk', 'banan', 'pomorandz', 'mandarin',
-  'limun', 'grozdj', 'breskv', 'kajsij', 'sljiv', 'tresnj', 'visnj', 'jagod', 'lubenic', 'dinj', 'kivi'];
+  'limun', 'praziluk', 'rotkv', 'pecurk', 'sampinjon', 'djumbir', 'grozdj', 'breskv', 'kajsij', 'sljiv', 'tresnj', 'visnj', 'jagod', 'lubenic', 'dinj', 'kivi'];
 
 // Računi i pretplate: ono što se plaća, a nije kupovina robe.
 const BILL_STEMS = ['netflix', 'spotify', 'hbo', 'youtube', 'disney', 'icloud', 'chatgpt', 'pretplat', 'internet',
@@ -121,4 +121,33 @@ export function parseEntry(text, catalog) {
 export function toBaseQty(qty, unit, baseUnit) {
   if ((unit === 'g' && baseUnit === 'kg') || (unit === 'ml' && baseUnit === 'l')) return qty / 1000;
   return qty;
+}
+
+// Predlog kategorije za novi artikal: prvo po sličnom artiklu iz kataloga, pa po poznatim rečima.
+const CATEGORY_HINTS = [
+  ['cigarete', ['cigaret', 'pall mall', 'marlboro', 'lucky strike', 'winston', 'camel', 'chesterfield', 'rothmans', 'davidoff', 'ronhill', 'dunhill', 'kent', 'vogue', 'duvan', 'heets', 'terea', 'iqos', 'west', 'ld', 'monte carlo', 'classic']],
+  ['sokovi', ['coca', 'cola', 'koka', 'fanta', 'sprite', 'pepsi', 'schweppes', 'sok', 'nektar', 'juice', 'ice tea', 'fuze', 'cockta', 'guarana', 'red bull', 'energetsk', 'next', 'cedevit']],
+  ['pekara', ['kifl', 'pecivo', 'burek', 'pogac', 'lepinj', 'kroasan', 'djevrek', 'zemick']],
+  ['sirni', ['sir', 'kackavalj', 'mocarel', 'gauda', 'edamer', 'feta', 'kajmak', 'pavlak', 'jogurt', 'kefir']],
+  ['konditori-slatko', ['cokolad', 'keks', 'bombon', 'napolitank', 'milka', 'plazma', 'kinder', 'nutella', 'eurokrem']],
+  ['konditori-slano', ['cips', 'smoki', 'grisin', 'kikiriki', 'stapic', 'krekeri', 'flips']],
+  ['hemija', ['deterdzent', 'sampon', 'sapun', 'toalet', 'pasta za zube', 'omeksiv', 'persil', 'ariel', 'domestos', 'vileda', 'sundjer', 'salvet', 'ubrus', 'kesa', 'folija', 'baterij']],
+];
+
+export function suggestCategory(name, items, categories) {
+  const has = new Set((categories ?? []).map((c) => c.id));
+  const n = normalize(name).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!n) return '';
+  const words = n.split(' ').filter((w) => w.length >= 4 && !/\d/.test(w));
+  for (const it of items ?? []) {
+    const iw = normalize(it.name).split(' ');
+    if (it.categoryId && has.has(it.categoryId) && words.some((w) => iw.some((x) => x.length >= 4 && (x.startsWith(w.slice(0, 5)) || w.startsWith(x.slice(0, 5)))))) return it.categoryId;
+  }
+  if (has.has('pijaca-voce') && suggestUnit(n) === 'kg') return 'pijaca-voce';
+  const padded = ` ${n} `;
+  for (const [cat, hints] of CATEGORY_HINTS) {
+    if (!has.has(cat)) continue;
+    if (hints.some((w) => (w.length <= 3 ? padded.includes(` ${w} `) : padded.includes(` ${w}`)))) return cat;
+  }
+  return '';
 }
