@@ -1,7 +1,7 @@
 // Brzi unos: tekst ili glas → kartice za potvrdu → kupovine.
 import { parseEntry, toBaseQty, suggestUnit, matchBill, looksLikeBill, matchItem } from '../parser.js';
 import { receiptLink, receiptLines, receiptDate, matchName } from '../receipt.js';
-import { decodeCanvas, decodeImage, toCanvas } from '../qr.js';
+import { decodeCanvas, decodeImage, toCanvas, photoToDataUrl } from '../qr.js';
 import { monthKey } from '../totals.js';
 import { normalize } from '../normalize.js';
 import { formatRSD } from '../format.js';
@@ -115,16 +115,7 @@ export function createEntry(ctx, slot) {
       const res = await fetch(`${proxy.replace(/\/$/, '')}/?url=${encodeURIComponent(link)}`);
       const r = await res.json().catch(() => null);
       if (!res.ok || !r) throw new Error(r?.error || String(res.status));
-      if (!r.valid) { ctx.toast('Poreska kaže da ovaj račun nije ispravan.'); return; }
-      if (r.refund) { ctx.toast('Ovo je račun za povraćaj novca; ne upisujem ga kao kupovinu.'); return; }
-      if (r.type !== 0) { ctx.toast('Ovo nije račun o prometu (kopija, predračun ili obuka); ne upisujem ga.'); return; }
-      if (r.number && state.rows.purchases.some((p) => p.receipt === r.number)) { ctx.toast('Ovaj račun je već upisan.'); return; }
-      lines = receiptLines(r, state.rows.items).map((l) => ({ ...l, newCategory: '', kind: 'kupovina', billId: '', recurring: true }));
-      if (!lines.length) { ctx.toast('Na računu nema stavki sa cenom.'); return; }
-      receipt = { number: r.number, shop: r.shop, total: Number(r.total) || 0 };
-      date = receiptDate(r.time, today());
-      confident = lines.every((l) => l.itemId);
-      text.value = ''; syncClear();
+      applyReceipt(r);
     } catch (e) {
       console.error(e);
       ctx.toast(e?.message === 'url' ? 'Ovo nije link sa fiskalnog računa.' : 'Račun nije pročitan. Proveri internet i adresu čitača u Podešavanjima.');
@@ -153,14 +144,47 @@ export function createEntry(ctx, slot) {
     if (!file) return;
     closeScanner?.();
     go.disabled = true; go.textContent = 'Tražim QR…';
+    let texts = [];
+    try { texts = await decodeImage(file); } catch (err) { console.error(err); }
+    go.disabled = false; go.textContent = 'Protumači';
+    if (found(texts)) return;
+    readReceiptText(file); // QR nije čitljiv: čita se tekst računa
+  }
+
+  function applyReceipt(r) {
+    if (!r.valid) { ctx.toast('Poreska kaže da ovaj račun nije ispravan.'); return; }
+    if (r.refund) { ctx.toast('Ovo je račun za povraćaj novca; ne upisujem ga kao kupovinu.'); return; }
+    if (r.type !== 0) { ctx.toast('Ovo nije račun o prometu (kopija, predračun ili obuka); ne upisujem ga.'); return; }
+    if (r.number && state.rows.purchases.some((p) => p.receipt === r.number)) { ctx.toast('Ovaj račun je već upisan.'); return; }
+    lines = receiptLines(r, state.rows.items).map((l) => ({ ...l, newCategory: '', kind: 'kupovina', billId: '', recurring: true }));
+    if (!lines.length) { ctx.toast(r.ocr ? 'Na slici nisu pronađene stavke. Slikaj ceo račun, ravno i oštro.' : 'Na računu nema stavki sa cenom.'); return; }
+    receipt = { number: r.number, shop: r.shop, total: Number(r.total) || 0, ocr: Boolean(r.ocr) };
+    date = receiptDate(r.time, today());
+    confident = lines.every((l) => l.itemId && !l.suspect);
+    text.value = ''; syncClear();
+  }
+
+  // Slika računa bez čitljivog QR koda: besplatni AI na Cloudflare-u pročita tekst.
+  async function readReceiptText(file) {
+    const proxy = ctx.platform?.receiptProxy?.();
+    if (!proxy) { ctx.toast('Prvo podesi čitač računa: ⚙ Podešavanja → Čitanje računa.'); return; }
+    if (busy) return;
+    busy = true;
+    go.disabled = true; go.textContent = 'Čitam tekst računa…';
     try {
-      const texts = await decodeImage(file);
-      if (!found(texts) && !texts.length) ctx.toast('Na slici nije pronađen QR kod. Slikaj samo QR kod, izbliza i oštro.');
-    } catch (err) {
-      console.error(err);
-      ctx.toast('Slika nije pročitana. Probaj ponovo.');
+      const image = await photoToDataUrl(file);
+      const res = await fetch(`${proxy.replace(/\/$/, '')}/ocr`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image }) });
+      const r = await res.json().catch(() => null);
+      if (r?.error === 'ai') { ctx.toast('U Cloudflare-u dodaj vezu „Workers AI“ sa imenom AI (vidi uputstvo).'); return; }
+      if (!res.ok || !r || r.error) { console.error('ocr', r); ctx.toast('AI nije uspeo da pročita račun. Slikaj ga ponovo, ravno i oštro.'); return; }
+      applyReceipt(r);
+    } catch (e) {
+      console.error(e);
+      ctx.toast('Slika nije poslata. Proveri internet i adresu čitača u Podešavanjima.');
     } finally {
-      if (!busy) { go.disabled = false; go.textContent = 'Protumači'; }
+      busy = false;
+      go.disabled = false; go.textContent = 'Protumači';
+      drawCards();
     }
   }
 
@@ -194,7 +218,7 @@ export function createEntry(ctx, slot) {
       status,
       h('div', { class: 'scan-actions' },
         h('button', { type: 'button', class: 'ghost', onclick: close }, 'Zatvori'),
-        h('button', { type: 'button', class: 'primary', onclick: () => photoInput.click() }, 'Slikaj račun')));
+        h('button', { type: 'button', class: 'primary', onclick: () => photoInput.click() }, 'Slikaj ceo račun')));
     document.body.append(overlay);
     await video.play().catch(() => {});
     const canvas = document.createElement('canvas');
@@ -208,7 +232,7 @@ export function createEntry(ctx, slot) {
         const slow = n++ % 3 === 2;
         const texts = await decodeCanvas(toCanvas(video, (vw - side) / 2, (vh - side) / 2, side, side, slow ? 900 : 1400, canvas), { slow }).catch(() => []);
         if (!open || found(texts)) return;
-        if (Date.now() - started > 8000) status.textContent = 'Ne uspeva? Udalji telefon ~15 cm da kamera izoštri, ili dodirni „Slikaj račun“.';
+        if (Date.now() - started > 8000) status.textContent = 'Ne uspeva? Dodirni „Slikaj ceo račun“ i AI će pročitati stavke sa slike.';
       }
       await new Promise((r) => setTimeout(r, 120));
     }
@@ -364,10 +388,12 @@ Cena je UKUPNO plaćeno za stavku. Brojeve rečima pretvori u cifre ("hiljadu dv
       } },
         h('option', { value: '' }, 'Kategorija…'),
         cats.map((c) => h('option', { value: c.id, selected: c.id === l.newCategory }, c.name))));
-    return h('div', { class: `card${l.itemId ? '' : ' unknown'}` },
+    return h('div', { class: `card${l.itemId ? '' : ' unknown'}${l.suspect ? ' suspect' : ''}` },
       kindSwitch(l, idx),
+      l.receiptName && h('p', { class: 'hint' }, `Sa računa: ${l.raw}`),
       pick,
       newRow,
+      l.suspect && h('p', { class: 'hint warn-text' }, 'Proveri količinu i cenu: ne slažu se ili nisu pročitane.'),
       h('div', { class: 'row nums' },
         h('input', { id: `c${idx}-qty`, type: 'number', inputmode: 'decimal', step: 'any', min: '0', value: l.qty, 'aria-label': 'Količina', oninput: (e) => { l.qty = e.target.value; updateSave(); } }),
         h('select', { id: `c${idx}-unit`, 'aria-label': 'Jedinica', onchange: (e) => { l.unit = e.target.value; } },
@@ -389,7 +415,7 @@ Cena je UKUPNO plaćeno za stavku. Brojeve rečima pretvori u cifre ("hiljadu dv
     const showAsk = !confident && state.caps.sample;
     cards.replaceChildren(...[
       receipt && h('p', { class: 'hint receipt-info' },
-        `Račun: ${receipt.shop || 'prodavnica'} · ${formatRSD(receipt.total)} RSD`,
+        `${receipt.ocr ? 'Pročitano sa slike' : 'Račun'}: ${receipt.shop || 'prodavnica'} · ${formatRSD(receipt.total)} RSD`,
         Math.abs(receipt.total - total) >= 1 && h('span', { class: 'warn-text' }, ` · stavke ukupno ${formatRSD(total)} RSD`)),
       h('div', { class: 'cards-head' },
         h('span', { class: 'eyebrow' }, `Proveri pre čuvanja (${lines.length})`),

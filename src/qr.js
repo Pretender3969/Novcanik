@@ -56,6 +56,10 @@ export async function decodeCanvas(canvas, { slow = true } = {}) {
 export async function decodeImage(file) {
   const bmp = await createImageBitmap(file);
   const { width: w, height: h } = bmp;
+  const d = await nativeDetector();
+  if (d) {
+    try { const codes = await d.detect(bmp); if (codes.length) { bmp.close?.(); return codes.map((c) => c.rawValue); } } catch {}
+  }
   const tries = [
     [0, 0, w, h, 1600],
     [w * 0.1, h * 0.1, w * 0.8, h * 0.8, 1600],
@@ -73,3 +77,12 @@ export async function decodeImage(file) {
 }
 
 export const hasNativeQR = async () => Boolean(await nativeDetector());
+
+/** Fotografija → JPEG data URL, najviše max piksela po dužoj strani (za čitanje teksta). */
+export async function photoToDataUrl(file, max = 2048, quality = 0.88) {
+  const bmp = await createImageBitmap(file);
+  try {
+    const c = toCanvas(bmp, 0, 0, bmp.width, bmp.height, max);
+    return c.toDataURL('image/jpeg', quality);
+  } finally { bmp.close?.(); }
+}

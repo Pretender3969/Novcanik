@@ -39,13 +39,19 @@ const round2 = (n) => Math.round(n * 100) / 100;
 /** Stavke računa → kartice brzog unosa (iste kao iz parseEntry, plus receiptName). */
 export function receiptLines(receipt, catalog) {
   return (receipt?.items ?? [])
-    .filter((i) => Number(i.total) > 0 && Number(i.qty) > 0)
+    .filter((i) => cleanName(i.name) && Number(i.total) !== 0 && (i.qty == null || Number(i.qty) !== 0))
     .map((i) => {
       const name = cleanName(i.name);
       const item = matchItem(matchName(name), catalog);
-      const qty = round2(Math.abs(Number(i.qty)));
+      const rawQty = Number(i.qty) || 1;
+      const qty = Math.round(Math.abs(rawQty) * 1000) / 1000;
+      const total = Number(i.total) ? round2(Math.abs(Number(i.total))) : null;
+      const price = Number(i.unitPrice) || null;
+      // Sa slike: cena × količina mora da da ukupno, inače neka korisnik proveri.
+      const suspect = total === null || i.qty == null || (price !== null && Math.abs(price * qty - total) > Math.max(1, total * 0.02));
       const weighed = !Number.isInteger(qty) || /(^|\s)kg(\s|$)|\/\s*kg/i.test(i.name);
       const unit = item?.unit ?? (weighed ? 'kg' : suggestUnit(name) === 'kg' && !Number.isInteger(qty) ? 'kg' : 'kom');
+      const unitClash = weighed && item?.unit === 'kom'; // na računu u kg, a artikal se vodi na komad
       return {
         raw: i.name,
         name,
@@ -53,8 +59,9 @@ export function receiptLines(receipt, catalog) {
         itemId: item?.id ?? null,
         qty,
         unit,
-        total: round2(Math.abs(Number(i.total))),
-        confident: item !== null,
+        total,
+        suspect: suspect || unitClash,
+        confident: item !== null && !suspect && !unitClash,
       };
     });
 }
