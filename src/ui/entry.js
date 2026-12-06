@@ -1,8 +1,9 @@
 // Brzi unos: tekst ili glas → kartice za potvrdu → kupovine.
-import { parseEntry, toBaseQty, suggestUnit } from '../parser.js';
+import { parseEntry, toBaseQty, suggestUnit, matchBill, looksLikeBill } from '../parser.js';
+import { monthKey } from '../totals.js';
 import { normalize } from '../normalize.js';
 import { formatRSD } from '../format.js';
-import { h, today } from './dom.js';
+import { h, today, monthLabel } from './dom.js';
 
 const UNITS = ['kom', 'kg', 'g', 'l', 'ml'];
 
@@ -25,8 +26,8 @@ export function createEntry(ctx, slot) {
 
   const text = h('textarea', {
     id: 'quick', rows: 2, autocomplete: 'off', spellcheck: 'false',
-    placeholder: 'npr. jaja 30 komada 600 dinara, hleb 80',
-    'aria-label': 'Šta si kupio',
+    placeholder: 'npr. jaja 30 komada 600 dinara, hleb 80, netflix 1200',
+    'aria-label': 'Šta si kupio ili platio',
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); interpret(); } },
     oninput: () => syncClear(),
   });
@@ -50,7 +51,7 @@ export function createEntry(ctx, slot) {
 
   slot.replaceChildren(
     h('div', { class: 'entry' },
-      h('label', { for: 'quick', class: 'eyebrow' }, 'Brzi unos kupovine'),
+      h('label', { for: 'quick', class: 'eyebrow' }, 'Brzi unos: kupovina, računi, pretplate'),
       text, partial, voiceHint,
       h('div', { class: 'entry-actions' }, h('div', { class: 'left' }, mic, clear), go)),
     cards,
@@ -90,10 +91,17 @@ export function createEntry(ctx, slot) {
 
   function interpret() {
     const r = parseEntry(text.value, state.rows.items);
-    lines = r.lines.map((l) => ({ ...l, newCategory: '' }));
+    lines = r.lines.map((l) => withKind({ ...l, newCategory: '' }));
     confident = r.confident;
     if (!lines.length) ctx.toast('Upiši bar jednu stavku, npr. „hleb 80“.');
     drawCards();
+  }
+
+  // Račun ili pretplata: poklapa se sa postojećim mesečnim računom, ili liči na pretplatu, a nije artikal iz kataloga.
+  function withKind(l) {
+    const bill = l.itemId ? null : matchBill(l.name, state.rows.bills);
+    const isBill = !l.itemId && (bill || looksLikeBill(l.name));
+    return { ...l, kind: isBill ? 'racun' : 'kupovina', billId: bill?.id ?? '', recurring: true };
   }
 
   async function askClaude() {
@@ -116,7 +124,7 @@ Cena je UKUPNO plaćeno za stavku. Brojeve rečima pretvori u cifre ("hiljadu dv
         raw: '', name: String(l.name ?? ''), itemId: known.has(l.itemId) ? l.itemId : null,
         qty: Number(l.qty) > 0 ? Number(l.qty) : 1, unit: UNITS.includes(l.unit) ? l.unit : 'kom',
         total: Number(l.total) > 0 ? Number(l.total) : null, newCategory: '', confident: true,
-      }));
+      })).map(withKind);
       confident = true;
     } catch (e) {
       ctx.toast(e?.code === 'rate_limited' ? 'Claude je zauzet. Probaj za minut.' : 'Claude nije uspeo da protumači. Ispravi kartice ručno.');
@@ -125,6 +133,7 @@ Cena je UKUPNO plaćeno za stavku. Brojeve rečima pretvori u cifre ("hiljadu dv
   }
 
   function lineValid(l) {
+    if (l.kind === 'racun') return Number(l.total) > 0 && Boolean(l.billId || l.name.trim());
     return Number(l.total) > 0 && Number(l.qty) > 0 && (l.itemId || (l.name.trim() && l.newCategory));
   }
 
@@ -132,9 +141,27 @@ Cena je UKUPNO plaćeno za stavku. Brojeve rečima pretvori u cifre ("hiljadu dv
     if (!lines.length || !lines.every(lineValid) || busy) return;
     busy = true; drawCards();
     const taken = new Set(state.rows.items.map((i) => i.id));
+    const takenBills = new Set(state.rows.bills.map((b) => b.id));
+    const cap = (t) => t.trim().replace(/^./, (c) => c.toUpperCase());
     let sum = 0;
     await ctx.run(async () => {
       for (const l of lines) {
+        if (l.kind === 'racun') {
+          const month = monthKey(date);
+          let billId = l.billId;
+          if (!billId) {
+            billId = slugId(l.name, takenBills);
+            await state.store.put('bills', billId, {
+              name: cap(l.name), amount: Number(l.total), dueDay: Number(date.slice(8, 10)) || 1, active: Boolean(l.recurring),
+            });
+          }
+          const name = state.rows.bills.find((b) => b.id === billId)?.name ?? cap(l.name);
+          await state.store.put('payments', `${month}_${billId}`, {
+            month, billId, name, amount: Number(l.total), paid: true, paidDate: date,
+          });
+          sum += Number(l.total);
+          continue;
+        }
         let itemId = l.itemId;
         let unit = state.rows.items.find((i) => i.id === itemId)?.unit;
         if (!itemId) {
@@ -159,7 +186,39 @@ Cena je UKUPNO plaćeno za stavku. Brojeve rečima pretvori u cifre ("hiljadu dv
     busy = false; drawCards();
   }
 
+  function kindSwitch(l, idx) {
+    return h('div', { class: 'row' },
+      h('select', { id: `c${idx}-kind`, class: 'kind', 'aria-label': 'Vrsta', onchange: (e) => {
+        l.kind = e.target.value;
+        if (l.kind === 'racun' && !l.billId) l.billId = matchBill(l.name, state.rows.bills)?.id ?? '';
+        drawCards();
+      } },
+      h('option', { value: 'kupovina', selected: l.kind !== 'racun' }, 'Kupovina'),
+      h('option', { value: 'racun', selected: l.kind === 'racun' }, 'Račun / pretplata')),
+      h('button', { type: 'button', class: 'icon', 'aria-label': 'Ukloni stavku', onclick: () => { lines.splice(idx, 1); drawCards(); } }, '×'));
+  }
+
+  function billCard(l, idx) {
+    const bills = [...state.rows.bills].sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, 'sr'));
+    const label = l.name ? `Novi račun: ${l.name}` : 'Novi račun';
+    return h('div', { class: `card bill${l.billId ? '' : ' unknown'}` },
+      kindSwitch(l, idx),
+      h('select', { id: `c${idx}-bill`, 'aria-label': 'Račun', onchange: (e) => { l.billId = e.target.value === '__new' ? '' : e.target.value; drawCards(); } },
+        h('option', { value: '__new', selected: !l.billId }, label),
+        bills.map((b) => h('option', { value: b.id, selected: b.id === l.billId }, b.active ? b.name : `${b.name} (neaktivan)`))),
+      !l.billId && h('input', { id: `c${idx}-bname`, value: l.name, placeholder: 'Naziv, npr. Netflix', 'aria-label': 'Naziv računa', oninput: (e) => { l.name = e.target.value; updateSave(); } }),
+      !l.billId && h('label', { class: 'check' },
+        h('input', { id: `c${idx}-rec`, type: 'checkbox', checked: l.recurring, onchange: (e) => { l.recurring = e.target.checked; } }),
+        h('span', {}, 'Ponavlja se svakog meseca', h('small', {}, 'dodaje se na listu Računi svakog meseca'))),
+      h('div', { class: 'row nums' },
+        h('label', { class: 'money' },
+          h('input', { id: `c${idx}-total`, type: 'number', inputmode: 'decimal', step: 'any', min: '0', value: l.total ?? '', placeholder: 'iznos', 'aria-label': 'Plaćeno', oninput: (e) => { l.total = e.target.value; updateSave(); } }),
+          h('span', {}, 'RSD'))),
+      h('p', { class: 'hint' }, `Upisuje se kao plaćeno za ${monthLabel(monthKey(date))}`));
+  }
+
   function card(l, idx) {
+    if (l.kind === 'racun') return billCard(l, idx);
     const items = [...state.rows.items].sort((a, b) => a.name.localeCompare(b.name, 'sr'));
     const pick = h('select', {
       id: `c${idx}-item`, 'aria-label': 'Artikal',
@@ -181,8 +240,8 @@ Cena je UKUPNO plaćeno za stavku. Brojeve rečima pretvori u cifre ("hiljadu dv
         h('option', { value: '' }, 'Kategorija…'),
         cats.map((c) => h('option', { value: c.id, selected: c.id === l.newCategory }, c.name))));
     return h('div', { class: `card${l.itemId ? '' : ' unknown'}` },
-      h('div', { class: 'row' }, pick,
-        h('button', { type: 'button', class: 'icon', 'aria-label': 'Ukloni stavku', onclick: () => { lines.splice(idx, 1); drawCards(); } }, '×')),
+      kindSwitch(l, idx),
+      pick,
       newRow,
       h('div', { class: 'row nums' },
         h('input', { id: `c${idx}-qty`, type: 'number', inputmode: 'decimal', step: 'any', min: '0', value: l.qty, 'aria-label': 'Količina', oninput: (e) => { l.qty = e.target.value; updateSave(); } }),
@@ -206,7 +265,7 @@ Cena je UKUPNO plaćeno za stavku. Brojeve rečima pretvori u cifre ("hiljadu dv
     cards.replaceChildren(...[
       h('div', { class: 'cards-head' },
         h('span', { class: 'eyebrow' }, `Proveri pre čuvanja (${lines.length})`),
-        h('input', { id: 'entry-date', type: 'date', value: date, 'aria-label': 'Datum kupovine', onchange: (e) => { date = e.target.value || today(); } })),
+        h('input', { id: 'entry-date', type: 'date', value: date, 'aria-label': 'Datum', onchange: (e) => { date = e.target.value || today(); drawCards(); } })),
       lines.map(card),
       showAsk && h('button', { type: 'button', class: 'ghost', disabled: busy, onclick: askClaude }, busy ? 'Claude tumači…' : 'Pitaj Claude da protumači'),
       h('div', { class: 'entry-actions' },

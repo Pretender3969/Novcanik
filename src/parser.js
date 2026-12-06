@@ -19,6 +19,34 @@ const PRODUCE = ['krompir', 'paradajz', 'paprik', 'krastav', 'luk', 'kupus', 'sa
   'karfiol', 'brokol', 'spanac', 'blitv', 'cvekl', 'celer', 'jabuk', 'krusk', 'banan', 'pomorandz', 'mandarin',
   'limun', 'grozdj', 'breskv', 'kajsij', 'sljiv', 'tresnj', 'visnj', 'jagod', 'lubenic', 'dinj', 'kivi'];
 
+// Računi i pretplate: ono što se plaća, a nije kupovina robe.
+const BILL_STEMS = ['netflix', 'spotify', 'hbo', 'youtube', 'disney', 'icloud', 'chatgpt', 'pretplat', 'internet',
+  'telefon', 'struj', 'infostan', 'grejanj', 'kirij', 'stanarin', 'osiguranj', 'teretan', 'kredit', 'racun',
+  'hosting', 'domen', 'kablovsk', 'tv paket', 'skarnet'];
+const BILL_WORDS = new Set(['sbb', 'eon', 'mts', 'yettel', 'a1', 'rata', 'max', 'apple', 'claude', 'google']);
+
+export function looksLikeBill(name) {
+  const n = normalize(name);
+  const words = n.split(' ');
+  return BILL_STEMS.some((s) => (s.includes(' ') ? n.includes(s) : words.some((w) => w.startsWith(s))))
+    || (words.some((w) => BILL_WORDS.has(w)) && !matchesFoodish(words));
+}
+const matchesFoodish = (words) => words.some((w) => ['mleko', 'jaja', 'hleb', 'sir'].includes(w));
+
+export function matchBill(name, bills) {
+  const key = nameKey(name);
+  if (!key) return null;
+  let best = null;
+  let bestLen = 0;
+  for (const b of bills ?? []) {
+    const bk = nameKey(b.name);
+    if (bk === key) return b;
+    const inside = ` ${bk} `.includes(` ${key} `) || ` ${key} `.includes(` ${bk} `);
+    if (inside && bk.length > bestLen) { best = b; bestLen = bk.length; }
+  }
+  return best;
+}
+
 export function suggestUnit(name, categoryId) {
   if (categoryId === 'pijaca-voce') return 'kg';
   const words = normalize(name).split(' ');
