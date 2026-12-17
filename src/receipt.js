@@ -54,6 +54,7 @@ export function receiptLines(receipt, catalog) {
       const unitClash = weighed && item?.unit === 'kom'; // na računu u kg, a artikal se vodi na komad
       return {
         raw: i.name,
+        gtin: i.gtin ? String(i.gtin) : null,
         name,
         receiptName: name,
         itemId: item?.id ?? null,

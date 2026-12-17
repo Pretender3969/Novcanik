@@ -78,3 +78,63 @@ export function filesToFetch(index, selected, have) {
 }
 
 export const para = (n) => n / 100;
+
+// ── Tvoji artikli povezani sa proizvodima iz prodavnica ──
+// Artikal čuva `products: [{ key, name }]`; jedan artikal (npr. „mleko“) može biti više proizvoda.
+
+const MAX_LINKS = 8;
+
+export function linkProduct(item, product) {
+  const list = (item.products ?? []).filter((p) => p.key !== product.key);
+  return [{ key: product.key, name: product.name }, ...list].slice(0, MAX_LINKS);
+}
+
+export const unlinkProduct = (item, key) => (item.products ?? []).filter((p) => p.key !== key);
+
+/** Artikli povezani sa proizvodom (za prikaz na strani Cene). */
+export const itemsLinkedTo = (key, items) => items.filter((i) => (i.products ?? []).some((p) => p.key === key));
+
+/** Proizvod po barkodu u izabranim prodavnicama. */
+export function productByEan(ean, stores) {
+  const want = String(ean ?? '').replace(/\D/g, '').replace(/^0+/, '');
+  if (want.length < 7) return null;
+  for (const store of stores) {
+    const hit = store.items.find((i) => (i.ean ?? '').replace(/^0+/, '') === want);
+    if (hit) return { key: hit.key, name: hit.name };
+  }
+  return null;
+}
+
+/** Cena u jedinici artikla (kg, l ili komad = jedno pakovanje); null kad se ne može uporediti. */
+export function perItemUnit(offer, unit) {
+  const { packQty, packUnit } = offer.item ?? offer;
+  if (unit === 'kg') return packUnit === 'g' && packQty ? (offer.price * 1000) / packQty : null;
+  if (unit === 'l') return packUnit === 'ml' && packQty ? (offer.price * 1000) / packQty : null;
+  return offer.price;
+}
+
+/**
+ * Najbolja današnja ponuda za artikal: najniža cena u jedinici artikla, preko svih povezanih proizvoda.
+ * Potvrđene cene imaju prednost nad starijim.
+ */
+export function bestForItem(item, stores) {
+  let best = null;
+  for (const link of item.products ?? []) {
+    for (const offer of offersFor(link.key, stores)) {
+      const unitPrice = perItemUnit(offer, item.unit);
+      if (unitPrice === null) continue;
+      const better = !best || (best.older && !offer.older) || (best.older === offer.older && unitPrice < best.unitPrice);
+      if (better) best = { ...offer, unitPrice, product: link };
+    }
+  }
+  return best;
+}
+
+/** Plaćeno naspram najjeftinijeg danas, po jedinici artikla (u parama). */
+export function compareToBest(purchase, item, stores) {
+  const best = bestForItem(item, stores);
+  if (!best) return null;
+  const qty = Number(purchase.qty);
+  const paid = qty > 0 ? (Number(purchase.total) * 100) / qty : null;
+  return { best, paidUnit: paid, diff: paid === null ? null : Math.round((paid - best.unitPrice) * qty) };
+}

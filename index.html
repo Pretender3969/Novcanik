@@ -166,6 +166,14 @@ input.inline { width: 11ch; text-align: right; }
 .price-item .offers { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
 .price-item .offers li { display: flex; justify-content: space-between; gap: 8px; border-top: 1px dashed var(--line); padding-top: 4px; }
 .store-list { display: grid; gap: 8px; }
+.price-item .links { margin-top: 8px; display: grid; gap: 6px; }
+.price-item .links .row { display: flex; gap: 8px; }
+.price-item .links select { flex: 1; min-width: 0; }
+.chip-link { display: inline-flex; align-items: center; gap: 2px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 0 4px 0 10px; margin: 2px 4px 2px 0; }
+.purchase-deal { margin: 0; font-size: .9rem; }
+.purchase-deal .good, .purchase-deal .bad { display: block; }
+.purchase-deal .good { color: var(--accent); }
+.purchase-deal .bad { color: var(--neg); }
 .store-group { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; margin: 0; min-width: 0; }
 .store-group legend { font-weight: 600; padding: 0 4px; }
 .store-group .check small { color: var(--muted); }

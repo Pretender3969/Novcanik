@@ -2,6 +2,8 @@
 import { monthKey } from '../totals.js';
 import { formatRSD } from '../format.js';
 import { h, dayLabel, qtyLabel } from './dom.js';
+import { compareToBest, packLabel } from '../prices.js';
+import { fmtPara } from './prices.js';
 
 let openId = null;
 let confirmDelete = null;
@@ -53,6 +55,7 @@ function row(ctx, p) {
   }, 'Izmena sačuvana');
   return h('li', { class: 'editor' },
     h('strong', {}, p.name),
+    deal(ctx, p),
     h('div', { class: 'row nums' },
       h('input', { id: `e-${p.id}-qty`, type: 'number', step: 'any', inputmode: 'decimal', value: p.qty, 'aria-label': 'Količina', oninput: (e) => { draft.qty = e.target.value; } }),
       h('span', { class: 'unit' }, p.unit),
@@ -66,4 +69,26 @@ function row(ctx, p) {
         : h('button', { type: 'button', class: 'ghost', onclick: () => { confirmDelete = p.id; ctx.render(); } }, 'Obriši'),
       h('button', { type: 'button', class: 'ghost', onclick: () => { openId = null; ctx.render(); } }, 'Zatvori'),
       h('button', { type: 'button', class: 'primary', onclick: save }, 'Sačuvaj')));
+}
+
+/** Najjeftinije danas za povezani artikal, i koliko je to bilo skuplje ili jeftinije. */
+function deal(ctx, p) {
+  const item = ctx.items[p.itemId];
+  const stores = ctx.prices?.stores() ?? [];
+  if (!item || !stores.length) return null;
+  if (!item.products?.length) {
+    return h('p', { class: 'hint purchase-deal' }, 'Poveži artikal sa proizvodom na strani Cene da vidiš najjeftinije.');
+  }
+  const c = compareToBest(p, item, stores);
+  if (!c) return h('p', { class: 'hint purchase-deal' }, 'Povezani proizvod danas nije u izabranim prodavnicama.');
+  const per = item.unit === 'kom' ? '' : `/${item.unit}`;
+  const pack = packLabel(c.best.item);
+  const verdict = c.diff === null ? null
+    : c.diff > 100 ? h('span', { class: 'bad' }, `Danas bi bilo ${fmtPara(c.diff)} RSD jeftinije`)
+      : c.diff < -100 ? h('span', { class: 'good' }, `Platio si ${fmtPara(-c.diff)} RSD manje nego danas`)
+        : h('span', { class: 'good' }, 'Isto kao najjeftinije danas.');
+  return h('p', { class: 'purchase-deal' },
+    'Najjeftinije danas: ', h('strong', {}, `${fmtPara(Math.round(c.best.unitPrice))}${per}`), ` u ${c.best.store}`,
+    h('small', {}, ` (${c.best.product.name}${pack && !c.best.product.name.includes(pack) ? `, ${pack}` : ''}${c.best.older ? ', starija cena' : ''})`),
+    verdict);
 }

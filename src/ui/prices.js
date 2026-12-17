@@ -1,5 +1,7 @@
 // Strana Cene: pretraga proizvoda u izabranim prodavnicama (paket iz Dobre Cene).
-import { searchPrices, unitPrice, packLabel } from '../prices.js';
+import { searchPrices, unitPrice, packLabel, linkProduct, unlinkProduct, itemsLinkedTo } from '../prices.js';
+import { matchItem } from '../parser.js';
+import { cleanName, matchName } from '../receipt.js';
 import { h } from './dom.js';
 
 const money = new Intl.NumberFormat('sr-Latn-RS', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -7,16 +9,42 @@ export const fmtPara = (p) => money.format(p / 100);
 const day = (iso) => (iso ? `${Number(iso.slice(8, 10))}.${Number(iso.slice(5, 7))}.` : '?');
 const time = (ms) => { const d = new Date(ms); return `${d.getDate()}.${d.getMonth() + 1}. u ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
-const ui = { q: '' };
+const ui = { q: '', open: null };
 let root = null;
 let input = null;
 let results = null;
 let head = null;
 
-function product(p) {
+async function saveLinks(ctx, item, products, label) {
+  const { id, ...body } = item;
+  await ctx.run(() => ctx.state.store.put('items', id, { ...body, products }), label);
+}
+
+function links(ctx, p) {
+  const items = ctx.state.rows.items;
+  const linked = itemsLinkedTo(p.key, items);
+  const guess = matchItem(matchName(cleanName(p.name)), items.filter((i) => !linked.includes(i)));
+  const others = items.filter((i) => !linked.includes(i) && i !== guess).sort((a, b) => a.name.localeCompare(b.name, 'sr'));
+  const pick = h('select', { id: `link-${p.key}`, 'aria-label': 'Artikal za povezivanje' },
+    h('option', { value: '' }, 'Izaberi artikal…'),
+    guess && h('option', { value: guess.id, selected: true }, `${guess.name} (predlog)`),
+    others.map((i) => h('option', { value: i.id }, i.name)));
+  return h('div', { class: 'links' },
+    linked.length
+      ? h('p', { class: 'hint' }, 'Tvoj artikal: ', linked.map((i) => h('span', { class: 'chip-link' }, i.name,
+        h('button', { type: 'button', class: 'link', 'aria-label': `Odveži ${i.name}`, onclick: () => saveLinks(ctx, i, unlinkProduct(i, p.key), `${i.name} više nije povezan`) }, '✕'))))
+      : h('p', { class: 'hint' }, 'Poveži sa svojim artiklom da vidiš najjeftinije uz kupovinu.'),
+    h('div', { class: 'row' }, pick,
+      h('button', { type: 'button', class: 'ghost', onclick: () => {
+        const item = items.find((i) => i.id === pick.value);
+        if (item) saveLinks(ctx, item, linkProduct(item, p), `Povezano: ${item.name} ↔ ${p.name}`);
+      } }, 'Poveži')));
+}
+
+function product(ctx, p) {
   const pack = packLabel(p);
   const up = unitPrice({ ...p, price: p.best.price });
-  return h('details', { class: 'price-item' },
+  return h('details', { class: 'price-item', open: ui.open === p.key, ontoggle: (e) => { if (e.target.open) ui.open = p.key; else if (ui.open === p.key) ui.open = null; } },
     h('summary', {},
       h('span', { class: 'pname' }, p.name, pack && h('small', {}, ` · ${pack}`)),
       h('span', { class: 'pbest' },
@@ -28,7 +56,8 @@ function product(p) {
     h('ul', { class: 'offers' }, p.offers.map((o) => h('li', {},
       h('span', {}, o.store, o.older && h('small', { class: 'warn-text' }, ' starija')),
       h('span', {}, o.regular && h('small', { class: 'sale' }, `${fmtPara(o.regular)} → `), fmtPara(o.price))))),
-    p.ean && h('p', { class: 'hint' }, `Barkod ${p.ean}`));
+    p.ean && h('p', { class: 'hint' }, `Barkod ${p.ean}`),
+    links(ctx, p));
 }
 
 function drawResults(ctx) {
@@ -37,7 +66,7 @@ function drawResults(ctx) {
   if (!stores.length) { results.replaceChildren(h('p', { class: 'hint' }, ctx.prices.status.state === 'loading' ? 'Preuzimam cene…' : 'Cene još nisu preuzete.')); return; }
   const found = searchPrices(ui.q, stores);
   results.replaceChildren(
-    ...(found.length ? found.map(product) : [h('p', { class: 'hint' }, 'Nema takvog proizvoda u izabranim prodavnicama.')]),
+    ...(found.length ? found.map((p) => product(ctx, p)) : [h('p', { class: 'hint' }, 'Nema takvog proizvoda u izabranim prodavnicama.')]),
     found.length === 40 ? h('p', { class: 'hint' }, 'Prikazano prvih 40. Dodaj još jednu reč da suziš pretragu.') : null,
   );
 }

@@ -1,5 +1,6 @@
 // Brzi unos: tekst ili glas → kartice za potvrdu → kupovine.
 import { parseEntry, toBaseQty, suggestUnit, matchBill, looksLikeBill, matchItem, suggestCategory } from '../parser.js';
+import { productByEan, linkProduct } from '../prices.js';
 import { receiptLink, receiptLines, receiptDate, matchName } from '../receipt.js';
 import { decodeCanvas, decodeImage, toCanvas, photoToDataUrl } from '../qr.js';
 import { monthKey } from '../totals.js';
@@ -321,6 +322,13 @@ Cena je UKUPNO plaćeno za stavku. Brojeve rečima pretvori u cifre ("hiljadu dv
         if (known && key && matchItem(key, [known])?.id !== known.id) {
           const { id: _id, ...doc } = known;
           await state.store.put('items', itemId, { ...doc, synonyms: [...(known.synonyms ?? []), key] });
+        }
+        // Barkod sa računa: poveži artikal sa proizvodom iz prodavnica.
+        const product = l.gtin && ctx.prices ? productByEan(l.gtin, ctx.prices.stores()) : null;
+        const fresh = state.rows.items.find((i) => i.id === itemId);
+        if (fresh && product && !(fresh.products ?? []).some((p) => p.key === product.key)) {
+          const { id: _id, ...doc } = fresh;
+          await state.store.put('items', itemId, { ...doc, products: linkProduct(fresh, product) });
         }
         const name = known?.name ?? l.name.trim();
         await state.store.add('purchases', {
