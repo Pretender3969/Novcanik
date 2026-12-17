@@ -1,5 +1,5 @@
 // Keš aplikacije, da radi i bez interneta. Verzija se menja sa svakim build-om.
-const CACHE = 'kt-d9ec50c0db';
+const CACHE = 'kt-6a5d0d96ec';
 const FILES = [
  "./",
  "index.html",
@@ -20,6 +20,7 @@ const FILES = [
  "src/prices.js",
  "src/qr.js",
  "src/receipt.js",
+ "src/recipe-import.js",
  "src/store.js",
  "src/sync.js",
  "src/totals.js",

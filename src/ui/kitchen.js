@@ -1,6 +1,7 @@
 // Kuhinja: kuvanje (troši namirnice), recepti (sa cenom) i polica (procena zaliha).
 import { consumptionFor, resolveIngredient, unitPrice, recipeCost, shelf, shelfFrom } from '../kitchen.js';
 import { basket } from '../prices.js';
+import { importRecipe } from '../recipe-import.js';
 import { monthKey } from '../totals.js';
 import { formatRSD } from '../format.js';
 import { normalize } from '../normalize.js';
@@ -12,7 +13,7 @@ const UNITS = ['kom', 'kg', 'g', 'l', 'ml'];
 const PROBLEM = { artikal: 'nema artikla', kolicina: 'nema količine', jedinica: 'jedinica se ne slaže' };
 
 // Stanje ekrana živi van rendera, da osvežavanje baze ne obriše ono što je upisano.
-const ui = { sub: null, cook: null, edit: null, confirm: null, shelfOpen: null, shelfInput: {} };
+const ui = { sub: null, cook: null, edit: null, confirm: null, shelfOpen: null, shelfInput: {}, importUrl: '', importing: false };
 
 function loadSub() {
   if (ui.sub) return ui.sub;
@@ -144,8 +145,52 @@ function recipes(ctx) {
       })));
   });
   return h('div', { class: 'stack' },
+    importBox(ctx),
     h('button', { type: 'button', class: 'ghost', onclick: () => openEditor(ctx, null) }, '+ Novi recept'),
     groups.some(Boolean) ? groups : h('div', { class: 'empty' }, h('p', {}, 'Još nema recepata.')));
+}
+
+// Uvoz sa sajta (Coolinarika i drugi sajtovi koji opisuju recept za pretraživače), preko čitača na Cloudflare-u.
+const IMPORT_ERRORS = {
+  url: 'To nije ispravan link (treba da počinje sa https://).',
+  norecipe: 'Na toj stranici nema recepta koji može da se pročita. Probaj link samog recepta.',
+  site: 'Sajt nije odgovorio. Probaj ponovo malo kasnije.',
+};
+
+async function importFromLink(ctx) {
+  const url = ui.importUrl.trim();
+  const proxy = ctx.platform?.receiptProxy?.();
+  if (!url) return;
+  if (!/^https:\/\/[^\s/]+\.[^\s]+/.test(url)) { ctx.toast(IMPORT_ERRORS.url); return; }
+  if (!proxy) { ctx.toast('Prvo podesi čitač: ⚙ Podešavanja → Čitanje računa (isti čitač čita i recepte).'); return; }
+  ui.importing = true; ctx.render();
+  try {
+    const res = await fetch(`${proxy.replace(/\/$/, '')}/recept?url=${encodeURIComponent(url)}`);
+    const r = await res.json().catch(() => null);
+    // Stari čitač ne zna za /recept i odgovori kao da je pogrešan link računa.
+    if (res.status === 404 || r?.error === 'url') { ctx.toast('Čitač ne zna za recepte: u Cloudflare nalepi novi kod čitača (vidi uputstvo).'); return; }
+    if (!res.ok || !r || r.error) { ctx.toast(IMPORT_ERRORS[r?.error] ?? 'Recept nije pročitan.'); return; }
+    ui.confirm = null;
+    ui.edit = importRecipe(r, ctx.state.rows.items);
+    ui.importUrl = '';
+    const found = ui.edit.ingredients.filter((i) => i.itemId).length;
+    ctx.toast(`Pročitano: ${r.ingredients.length} sastojaka, prepoznato ${found}. Proveri i sačuvaj.`);
+  } catch (e) {
+    console.error(e);
+    ctx.toast('Recept nije pročitan. Proveri internet.');
+  } finally {
+    ui.importing = false; ctx.render();
+  }
+}
+
+function importBox(ctx) {
+  return h('section', { class: 'panel' },
+    h('h2', {}, 'Recept sa interneta'),
+    h('p', { class: 'hint' }, 'Nalepi link recepta (npr. sa coolinarika.com). Sastojci se povežu sa tvojim artiklima, a pre čuvanja sve proveriš.'),
+    h('div', { class: 'row' },
+      h('input', { id: 'rec-import', type: 'url', inputmode: 'url', placeholder: 'https://…', value: ui.importUrl, 'aria-label': 'Link recepta',
+        oninput: (e) => { ui.importUrl = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') importFromLink(ctx); } }),
+      h('button', { type: 'button', class: 'primary', disabled: ui.importing, onclick: () => importFromLink(ctx) }, ui.importing ? 'Čitam…' : 'Uvezi')));
 }
 
 function openEditor(ctx, r) {
@@ -153,7 +198,7 @@ function openEditor(ctx, r) {
   ui.confirm = null;
   ui.edit = r
     ? {
-      id: r.id, name: r.name, meal: r.meal ?? 'ostalo', servings: r.servings || 1, prep: r.prep ?? '',
+      id: r.id, name: r.name, meal: r.meal ?? 'ostalo', servings: r.servings || 1, prep: r.prep ?? '', source: r.source ?? '',
       ingredients: (r.ingredients ?? []).map((i) => ({ ...i, itemId: i.itemId ?? resolveIngredient(i, items).itemId ?? '' })),
     }
     : { id: null, name: '', meal: 'rucak', servings: 4, prep: '', ingredients: [{ name: '', itemId: '', qty: null, unit: 'g' }] };
@@ -181,6 +226,7 @@ function editor(ctx) {
         oninput: (ev) => { ing.qty = ev.target.value === '' ? null : Number(ev.target.value); } }),
       h('select', { id: `ing-${i}-unit`, 'aria-label': 'Jedinica', onchange: (ev) => { ing.unit = ev.target.value; } },
         UNITS.map((u) => h('option', { value: u, selected: u === (ing.unit ?? state.rows.items.find((x) => x.id === ing.itemId)?.unit) }, u)))),
+    ing.source && h('p', { class: 'hint' }, `Na sajtu: ${ing.source}`, ing.approx ? h('span', { class: 'warn-text' }, ' · količina je približna') : null),
     (() => {
       const p = resolveIngredient(ing, state.rows.items).problem;
       return p ? h('p', { class: 'hint warn-text' }, PROBLEM[p]) : null;
@@ -195,7 +241,7 @@ function editor(ctx) {
       id = base; let n = 2; while (taken.has(id)) id = `${base}-${n++}`;
     }
     const body = {
-      name: e.name.trim(), meal: e.meal, servings: Math.max(Number(e.servings) || 1, 1), prep: e.prep,
+      name: e.name.trim(), meal: e.meal, servings: Math.max(Number(e.servings) || 1, 1), prep: e.prep, ...(e.source ? { source: e.source } : {}),
       ingredients: e.ingredients.filter((i) => i.itemId || (i.name ?? '').trim())
         .map((i) => ({ name: (i.name ?? '').trim() || (state.rows.items.find((x) => x.id === i.itemId)?.name ?? ''), itemId: i.itemId || null,
           qty: i.qty === null || i.qty === '' ? null : Number(i.qty), unit: i.unit ?? state.rows.items.find((x) => x.id === i.itemId)?.unit ?? null })),
@@ -204,7 +250,8 @@ function editor(ctx) {
   };
 
   return h('section', { class: 'panel' },
-    h('h2', {}, e.id ? 'Izmena recepta' : 'Novi recept'),
+    h('h2', {}, e.id ? 'Izmena recepta' : e.source ? 'Uvezen recept' : 'Novi recept'),
+    e.source && h('p', { class: 'hint' }, 'Izvor: ', h('a', { href: e.source, target: '_blank', rel: 'noopener' }, (() => { try { return new URL(e.source).hostname.replace(/^www\./, ''); } catch { return 'link'; } })())),
     h('input', { id: 'rec-name', value: e.name, placeholder: 'Naziv jela, npr. Sarma', 'aria-label': 'Naziv jela', oninput: (ev) => { e.name = ev.target.value; } }),
     h('div', { class: 'row' },
       h('select', { id: 'rec-meal', 'aria-label': 'Obrok', onchange: (ev) => { e.meal = ev.target.value; } },
@@ -215,7 +262,7 @@ function editor(ctx) {
     h('p', { class: 'eyebrow' }, 'Sastojci (za ceo recept)'),
     e.ingredients.map(ingRow),
     h('button', { type: 'button', class: 'ghost', onclick: () => { e.ingredients.push({ name: '', itemId: '', qty: null, unit: 'g' }); ctx.render(); } }, '+ Sastojak'),
-    h('textarea', { id: 'rec-prep', rows: 3, placeholder: 'Priprema (nije obavezno)', 'aria-label': 'Priprema', oninput: (ev) => { e.prep = ev.target.value; } }, e.prep),
+    h('textarea', { id: 'rec-prep', rows: Math.min(14, Math.max(3, (e.prep.match(/\n/g) ?? []).length * 2 + 3)), placeholder: 'Priprema (nije obavezno)', 'aria-label': 'Priprema', oninput: (ev) => { e.prep = ev.target.value; } }, e.prep),
     h('div', { class: 'entry-actions' },
       e.id && (ui.confirm === `rec-${e.id}`
         ? h('button', { type: 'button', class: 'danger', onclick: () => ctx.run(async () => { await state.store.remove('recipes', e.id); ui.edit = null; ui.confirm = null; }, 'Recept obrisan') }, 'Da, obriši')
