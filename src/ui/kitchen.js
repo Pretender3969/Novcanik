@@ -1,5 +1,6 @@
 // Kuhinja: kuvanje (troši namirnice), recepti (sa cenom) i polica (procena zaliha).
 import { consumptionFor, resolveIngredient, unitPrice, recipeCost, shelf, shelfFrom } from '../kitchen.js';
+import { basket } from '../prices.js';
 import { monthKey } from '../totals.js';
 import { formatRSD } from '../format.js';
 import { normalize } from '../normalize.js';
@@ -406,5 +407,35 @@ function shopping(ctx, entries) {
     have.length > 0 && h('p', { class: 'hint' }, `Već imaš: ${have.map((l) => l.name).join(', ')}.`),
     list.missing.length > 0 && h('p', { class: 'hint warn-text' }, 'Dopuni recept: ', list.missing.map((m) => `${m.recipe} – ${m.ingredient}`).join('; '), '.'),
     toBuy.length > 0 && h('div', { class: 'entry-actions' },
-      h('button', { type: 'button', class: 'ghost', onclick: copy }, 'Kopiraj spisak')));
+      h('button', { type: 'button', class: 'ghost', onclick: copy }, 'Kopiraj spisak')),
+    basketBlock(ctx, toBuy.filter((l) => !bought.has(l.itemId))));
+}
+
+const rsd = (n) => `${formatRSD(n)} RSD`;
+
+/** Korpa: koliko bi preostali spisak koštao u svakoj izabranoj prodavnici (cene iz Dobre Cene). */
+function basketBlock(ctx, lines) {
+  const stores = ctx.prices?.stores() ?? [];
+  if (!lines.length) return null;
+  if (!stores.length) {
+    return h('p', { class: 'hint' }, 'Izaberi prodavnice u Podešavanjima da vidiš gde je ovaj spisak najjeftiniji.');
+  }
+  const b = basket(lines, ctx.state.rows.items, stores);
+  const head = h('h3', { class: 'basket-head' }, 'Korpa po prodavnicama');
+  if (!b.linked) {
+    return h('div', { class: 'basket' }, head,
+      h('p', { class: 'hint' }, 'Nijedan artikal sa spiska nije povezan sa proizvodom. Poveži ih na strani Cene.'));
+  }
+  const full = b.linked - b.nowhere.length;
+  return h('div', { class: 'basket' }, head,
+    h('p', { class: 'hint' }, `Cene za ${full} od ${lines.length} stavki.`),
+    h('ul', { class: 'list' }, b.stores.filter((s) => s.count > 0).map((s) => h('li', { class: s === b.best ? 'best' : '' },
+      h('span', {}, s.store,
+        s === b.best && h('small', { class: 'good' }, ' najjeftinije'),
+        h('small', {}, s.missing.length ? `nema ${s.missing.length}: ${s.missing.join(', ')}` : 'ima sve')),
+      h('span', { class: 'num' }, rsd(s.total))))),
+    b.split.stores.length > 1 && h('p', { class: 'hint' },
+      `Ako svaku stavku kupiš gde je najjeftinija (${b.split.stores.join(', ')}): `, h('strong', {}, rsd(b.split.total)), '.'),
+    b.nowhere.length > 0 && h('p', { class: 'hint warn-text' }, `Nema ni u jednoj izabranoj prodavnici: ${b.nowhere.join(', ')}.`),
+    b.unlinked.length > 0 && h('p', { class: 'hint' }, `Bez cene iz prodavnica (poveži na strani Cene): ${b.unlinked.join(', ')}.`));
 }

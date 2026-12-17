@@ -105,12 +105,13 @@ export function productByEan(ean, stores) {
   return null;
 }
 
-/** Cena u jedinici artikla (kg, l ili komad = jedno pakovanje); null kad se ne može uporediti. */
+/** Cena u jedinici artikla (kg, l ili komad); null kad se ne može uporediti. */
 export function perItemUnit(offer, unit) {
   const { packQty, packUnit } = offer.item ?? offer;
   if (unit === 'kg') return packUnit === 'g' && packQty ? (offer.price * 1000) / packQty : null;
   if (unit === 'l') return packUnit === 'ml' && packQty ? (offer.price * 1000) / packQty : null;
-  return offer.price;
+  // Na komad: pakovanje od više komada (jaja 10/1) deli se na komade; inače je komad jedno pakovanje.
+  return packUnit === 'kom' && packQty > 1 ? offer.price / packQty : offer.price;
 }
 
 /**
@@ -167,3 +168,46 @@ export function listPrices(item, qty, unit, stores) {
 
 /** Prodavnica za predlog: poslednja korišćena ako ima artikal, inače najjeftinija. */
 export const pickListPrice = (options, lastStoreId) => options.find((o) => o.storeId === lastStoreId) ?? options[0] ?? null;
+
+// ── Korpa: spisak za kupovinu po prodavnicama ──
+
+/**
+ * Za stavke spiska ({itemId, name, buy, unit}) računa koliko bi sve koštalo u svakoj prodavnici.
+ * Prodavnice su poređane po tome koliko stavki imaju, pa po ceni; `split` je zbir kad se svaka stavka kupi gde je najjeftinija.
+ */
+export function basket(lines, items, stores) {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const unlinked = [];
+  const priced = [];
+  for (const l of lines) {
+    const item = byId.get(l.itemId);
+    if (!item?.products?.length) { unlinked.push(l.name); continue; }
+    priced.push({ line: l, options: listPrices(item, l.buy, l.unit, stores) });
+  }
+  const perStore = stores.map((s) => {
+    let total = 0;
+    const missing = [];
+    for (const { line, options } of priced) {
+      const o = options.find((x) => x.storeId === s.id);
+      if (o) total += o.total; else missing.push(line.name);
+    }
+    return { storeId: s.id, store: s.name, total: Math.round(total * 100) / 100, count: priced.length - missing.length, missing };
+  }).sort((a, b) => b.count - a.count || a.total - b.total);
+
+  let splitTotal = 0;
+  const splitStores = new Set();
+  const nowhere = [];
+  for (const { line, options } of priced) {
+    if (!options.length) { nowhere.push(line.name); continue; }
+    splitTotal += options[0].total;
+    splitStores.add(options[0].store);
+  }
+  return {
+    stores: perStore,
+    best: perStore.find((s) => s.count > 0) ?? null,
+    split: { total: Math.round(splitTotal * 100) / 100, stores: [...splitStores], count: priced.length - nowhere.length },
+    unlinked,
+    nowhere,
+    linked: priced.length,
+  };
+}
