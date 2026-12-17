@@ -1,6 +1,10 @@
 // Brzi unos: tekst ili glas → kartice za potvrdu → kupovine.
 import { parseEntry, toBaseQty, suggestUnit, matchBill, looksLikeBill, matchItem, suggestCategory } from '../parser.js';
-import { productByEan, linkProduct } from '../prices.js';
+import { productByEan, linkProduct, listPrices, pickListPrice } from '../prices.js';
+
+const LAST_STORE = 'kt-poslednja-prodavnica';
+const lastStore = () => { try { return localStorage.getItem(LAST_STORE); } catch { return null; } };
+const moneyFmt = new Intl.NumberFormat('sr-Latn-RS', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 import { receiptLink, receiptLines, receiptDate, matchName } from '../receipt.js';
 import { decodeCanvas, decodeImage, toCanvas, photoToDataUrl } from '../qr.js';
 import { monthKey } from '../totals.js';
@@ -335,7 +339,9 @@ Cena je UKUPNO plaćeno za stavku. Brojeve rečima pretvori u cifre ("hiljadu dv
           date, itemId, name, qty: toBaseQty(Number(l.qty), l.unit, unit), unit,
           total: Number(l.total), source: receipt ? 'racun' : usedVoice ? 'glas' : 'tekst',
           ...(receipt ? { receipt: receipt.number, shop: receipt.shop } : {}),
+          ...(!receipt && l.fromList ? { priceFrom: 'cenovnik', shop: l.fromList.store } : {}),
         });
+        if (!receipt && l.fromList) { try { localStorage.setItem(LAST_STORE, l.fromList.storeId); } catch {} }
         sum += Number(l.total);
       }
       const n = lines.length;
@@ -398,6 +404,7 @@ Cena je UKUPNO plaćeno za stavku. Brojeve rečima pretvori u cifre ("hiljadu dv
       } },
         h('option', { value: '' }, 'Kategorija…'),
         cats.map((c) => h('option', { value: c.id, selected: c.id === l.newCategory }, c.name))));
+    const fromList = listRow(l, idx);
     return h('div', { class: `card${l.itemId ? '' : ' unknown'}${l.suspect ? ' suspect' : ''}` },
       kindSwitch(l, idx),
       l.receiptName && h('p', { class: 'hint' }, `Sa računa: ${l.raw}`),
@@ -405,12 +412,38 @@ Cena je UKUPNO plaćeno za stavku. Brojeve rečima pretvori u cifre ("hiljadu dv
       newRow,
       l.suspect && h('p', { class: 'hint warn-text' }, 'Proveri količinu i cenu: ne slažu se ili nisu pročitane.'),
       h('div', { class: 'row nums' },
-        h('input', { id: `c${idx}-qty`, type: 'number', inputmode: 'decimal', step: 'any', min: '0', value: l.qty, 'aria-label': 'Količina', oninput: (e) => { l.qty = e.target.value; updateSave(); } }),
-        h('select', { id: `c${idx}-unit`, 'aria-label': 'Jedinica', onchange: (e) => { l.unit = e.target.value; } },
+        h('input', { id: `c${idx}-qty`, type: 'number', inputmode: 'decimal', step: 'any', min: '0', value: l.qty, 'aria-label': 'Količina', oninput: (e) => { l.qty = e.target.value; if (l.fromList) drawCards(e.target); else updateSave(); } }),
+        h('select', { id: `c${idx}-unit`, 'aria-label': 'Jedinica', onchange: (e) => { l.unit = e.target.value; if (l.fromList) drawCards(); } },
           UNITS.map((u) => h('option', { value: u, selected: u === l.unit }, u))),
         h('label', { class: 'money' },
-          h('input', { id: `c${idx}-total`, type: 'number', inputmode: 'decimal', step: 'any', min: '0', value: l.total ?? '', placeholder: 'cena', 'aria-label': 'Ukupno plaćeno', oninput: (e) => { l.total = e.target.value; updateSave(); } }),
-          h('span', {}, 'RSD'))));
+          h('input', { id: `c${idx}-total`, type: 'number', inputmode: 'decimal', step: 'any', min: '0', value: l.total ?? '', placeholder: 'cena', 'aria-label': 'Ukupno plaćeno', oninput: (e) => { const was = l.fromList; l.total = e.target.value; l.fromList = null; l.listOff = true; if (was) drawCards(e.target); else updateSave(); } }),
+          h('span', {}, 'RSD'))),
+      fromList);
+  }
+
+  // Bez računa: cena iz cenovnika izabrane prodavnice (artikal mora biti povezan sa proizvodom).
+  function listRow(l, idx) {
+    if (receipt || !l.itemId || !ctx.prices) return null;
+    const item = state.rows.items.find((i) => i.id === l.itemId);
+    const options = listPrices(item, l.qty, l.unit, ctx.prices.stores());
+    if (!options.length) { if (l.fromList) { l.fromList = null; l.total = null; } return null; }
+    // Prazna cena se sama popuni; ručno upisana cena se ne dira.
+    if (!l.listOff && (l.fromList || l.total == null || l.total === '')) {
+      const chosen = options.find((o) => o.storeId === l.fromList?.storeId) ?? pickListPrice(options, lastStore());
+      l.fromList = chosen;
+      l.total = chosen.total;
+    }
+    const current = l.fromList;
+    return h('div', { class: 'list-price' },
+      h('span', { class: 'hint' }, current ? 'Cena iz cenovnika:' : 'U cenovniku:'),
+      h('select', { id: `c${idx}-shop`, 'aria-label': 'Prodavnica za cenu', onchange: (e) => {
+        const o = options.find((x) => x.storeId === e.target.value);
+        if (o) { l.fromList = o; l.total = o.total; l.listOff = false; }
+        drawCards();
+      } },
+      !current && h('option', { value: '' }, 'izaberi prodavnicu'),
+      options.map((o) => h('option', { value: o.storeId, selected: o.storeId === current?.storeId },
+        `${o.store} · ${moneyFmt.format(o.total)}${o.onSale ? ' (akcija)' : ''}${o.older ? ' (starija)' : ''}`))));
   }
 
   let saveBtn = null;
@@ -418,8 +451,10 @@ Cena je UKUPNO plaćeno za stavku. Brojeve rečima pretvori u cifre ("hiljadu dv
     if (saveBtn) saveBtn.disabled = busy || !lines.every(lineValid);
   }
 
-  function drawCards() {
+  function drawCards(focusEl) {
     if (!lines.length) { cards.replaceChildren(); return; }
+    const focusId = focusEl?.id;
+    const caret = focusEl?.selectionStart;
     const total = lines.reduce((s, l) => s + (Number(l.total) || 0), 0);
     saveBtn = h('button', { type: 'button', class: 'primary', onclick: saveAll }, busy ? 'Čuvam…' : `Sačuvaj sve · ${formatRSD(total)} RSD`);
     const showAsk = !confident && state.caps.sample;
@@ -437,6 +472,10 @@ Cena je UKUPNO plaćeno za stavku. Brojeve rečima pretvori u cifre ("hiljadu dv
         saveBtn),
     ].flat().filter(Boolean));
     updateSave();
+    if (focusId) {
+      const el = document.getElementById(focusId);
+      if (el) { el.focus(); try { if (caret != null) el.setSelectionRange(caret, caret); } catch {} }
+    }
   }
 
   return {

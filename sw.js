@@ -1,5 +1,5 @@
 // Keš aplikacije, da radi i bez interneta. Verzija se menja sa svakim build-om.
-const CACHE = 'kt-dc98bdcb7f';
+const CACHE = 'kt-d8af124f8e';
 const FILES = [
  "./",
  "index.html",

@@ -138,3 +138,32 @@ export function compareToBest(purchase, item, stores) {
   const paid = qty > 0 ? (Number(purchase.total) * 100) / qty : null;
   return { best, paidUnit: paid, diff: paid === null ? null : Math.round((paid - best.unitPrice) * qty) };
 }
+
+// ── Cena iz cenovnika pri unosu bez računa ──
+
+/** Količina u jedinici artikla (g → kg, ml → l). */
+const baseQty = (qty, unit, itemUnit) => ((unit === 'g' && itemUnit === 'kg') || (unit === 'ml' && itemUnit === 'l') ? qty / 1000 : qty);
+
+/**
+ * Koliko bi kupovina koštala u svakoj izabranoj prodavnici, po povezanim proizvodima artikla.
+ * Po prodavnici se uzima najjeftiniji povezani proizvod (u jedinici artikla). Iznos je u dinarima, na 2 decimale.
+ */
+export function listPrices(item, qty, unit, stores) {
+  const q = baseQty(Number(qty) || 0, unit, item?.unit);
+  if (!item?.products?.length || !(q > 0)) return [];
+  const byStore = new Map();
+  for (const link of item.products) {
+    for (const offer of offersFor(link.key, stores)) {
+      const per = perItemUnit(offer, item.unit);
+      if (per === null) continue;
+      const prev = byStore.get(offer.storeId);
+      if (!prev || per < prev.per) byStore.set(offer.storeId, { storeId: offer.storeId, store: offer.store, per, older: offer.older, onSale: Boolean(offer.regular), product: link });
+    }
+  }
+  return [...byStore.values()]
+    .map((o) => ({ ...o, total: Math.round(o.per * q) / 100 }))
+    .sort((a, b) => a.total - b.total);
+}
+
+/** Prodavnica za predlog: poslednja korišćena ako ima artikal, inače najjeftinija. */
+export const pickListPrice = (options, lastStoreId) => options.find((o) => o.storeId === lastStoreId) ?? options[0] ?? null;

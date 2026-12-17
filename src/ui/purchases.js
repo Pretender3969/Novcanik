@@ -44,7 +44,7 @@ function row(ctx, p) {
   if (openId !== p.id) {
     return h('li', { class: 'tap', tabindex: '0', onclick: () => { openId = p.id; confirmDelete = null; ctx.render(); },
       onkeydown: (e) => { if (e.key === 'Enter') { openId = p.id; ctx.render(); } } },
-    h('span', {}, p.name, h('small', {}, qtyLabel(p.qty, p.unit), p.source === 'glas' ? ' · glasom' : '')),
+    h('span', {}, p.name, h('small', {}, qtyLabel(p.qty, p.unit), p.source === 'glas' ? ' · glasom' : '', p.priceFrom === 'cenovnik' ? ` · iz cenovnika${p.shop ? ` (${p.shop})` : ''}` : '')),
     h('span', { class: 'num' }, formatRSD(p.total)));
   }
   const draft = { ...p };
