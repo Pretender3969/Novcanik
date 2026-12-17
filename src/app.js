@@ -9,13 +9,15 @@ import { renderBills } from './ui/bills.js';
 import { renderKitchen } from './ui/kitchen.js';
 import { renderAnalysis } from './ui/analysis.js';
 import { renderSettings } from './ui/settings.js';
+import { renderPrices } from './ui/prices.js';
+import { createPriceStore } from './platform/price-store.js';
 import { createLocalStore } from './platform/local-store.js';
 import { createSpeechDictation } from './platform/speech.js';
 import { createGitHub, syncAll } from './sync.js';
 
 const COLLECTIONS = ['categories', 'items', 'purchases', 'payments', 'income', 'bills', 'recipes', 'cooking', 'stockAdjust', 'mealPlan'];
 const TABS = [
-  ['home', 'Početna'], ['kupovina', 'Kupovina'], ['racuni', 'Računi'], ['kuhinja', 'Kuhinja'], ['analiza', 'Analiza'],
+  ['home', 'Početna'], ['kupovina', 'Kupovina'], ['cene', 'Cene'], ['racuni', 'Računi'], ['kuhinja', 'Kuhinja'], ['analiza', 'Analiza'],
 ];
 
 const state = {
@@ -104,7 +106,7 @@ function render() {
   view.replaceChildren();
   if (!usable) return;
   maybeEnsurePayments();
-  const fn = { home: renderHome, kupovina: renderPurchases, racuni: renderBills, kuhinja: renderKitchen, analiza: renderAnalysis, podesavanja: renderSettings }[state.tab];
+  const fn = { home: renderHome, kupovina: renderPurchases, racuni: renderBills, kuhinja: renderKitchen, analiza: renderAnalysis, podesavanja: renderSettings, cene: renderPrices }[state.tab];
   view.append(fn(ctx));
 }
 
@@ -210,11 +212,15 @@ function bootLocal() {
   const gear = $('settings-btn');
   gear.hidden = false;
   gear.onclick = () => ctx.setTab('podesavanja');
+  ctx.prices = createPriceStore();
+  ctx.prices.subscribe(() => { if (state.tab === 'cene' || state.tab === 'podesavanja') render(); });
+  ctx.prices.refresh();
   entry = createEntry(ctx, $('entry-slot'));
   subscribeAll();
   platform.runSync();
   window.addEventListener('online', () => platform.runSync());
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') ctx.prices.refresh();
     if (document.visibilityState === 'visible' && Date.now() - (platform.syncState.last || 0) > 60000) platform.runSync();
   });
   navigator.storage?.persist?.().catch(() => {});

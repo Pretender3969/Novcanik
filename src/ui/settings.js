@@ -1,6 +1,7 @@
 // Podešavanja (samo u aplikaciji sa GitHub-a): sinhronizacija, rezervna kopija, glas.
 import { mergeCollection } from '../sync.js';
 import { h } from './dom.js';
+import { storePicker } from './prices.js';
 
 const draft = { owner: null, repo: null, token: '', proxy: null };
 
@@ -105,6 +106,6 @@ export function renderSettings(ctx) {
       ? 'Dugme „Diktiraj“ koristi prepoznavanje govora iz Chrome-a, na srpskom. Prvi put će tražiti dozvolu za mikrofon.'
       : 'Ovaj pregledač nema prepoznavanje govora. Koristi mikrofon na tastaturi ili otvori aplikaciju u Chrome-u.'));
 
-  return h('div', { class: 'stack' }, sync, reader, voice, backup,
+  return h('div', { class: 'stack' }, sync, ctx.prices && storePicker(ctx), reader, voice, backup,
     h('button', { type: 'button', class: 'link', onclick: () => ctx.setTab('home') }, '← Nazad'));
 }

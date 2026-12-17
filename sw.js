@@ -1,5 +1,5 @@
 // Keš aplikacije, da radi i bez interneta. Verzija se menja sa svakim build-om.
-const CACHE = 'kt-d958cb11a8';
+const CACHE = 'kt-d4a0d7dfcd';
 const FILES = [
  "./",
  "index.html",
@@ -15,7 +15,9 @@ const FILES = [
  "src/parser.js",
  "src/planning.js",
  "src/platform/local-store.js",
+ "src/platform/price-store.js",
  "src/platform/speech.js",
+ "src/prices.js",
  "src/qr.js",
  "src/receipt.js",
  "src/store.js",
@@ -27,6 +29,7 @@ const FILES = [
  "src/ui/entry.js",
  "src/ui/home.js",
  "src/ui/kitchen.js",
+ "src/ui/prices.js",
  "src/ui/purchases.js",
  "src/ui/settings.js",
  "src/vendor/jsQR.js"
@@ -38,7 +41,7 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+    .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && !k.startsWith('kt-cene')).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 

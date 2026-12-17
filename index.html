@@ -155,6 +155,20 @@ input.inline { width: 11ch; text-align: right; }
 .card select.kind { font-weight: 600; }
 .receipt-info { margin: 0; font-weight: 600; color: var(--fg); }
 .card.suspect { border-color: var(--warn); }
+.price-results { display: grid; gap: 8px; }
+.price-item { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.price-item summary { cursor: pointer; list-style: none; display: grid; gap: 2px; }
+.price-item summary::-webkit-details-marker { display: none; }
+.price-item .pname { font-weight: 600; overflow-wrap: anywhere; }
+.price-item .pname small, .price-item .pbest small { color: var(--muted); font-weight: 400; }
+.price-item .pbest strong { font-size: 1.05rem; color: var(--accent); }
+.price-item .sale { color: var(--neg) !important; }
+.price-item .offers { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.price-item .offers li { display: flex; justify-content: space-between; gap: 8px; border-top: 1px dashed var(--line); padding-top: 4px; }
+.store-list { display: grid; gap: 8px; }
+.store-group { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; margin: 0; min-width: 0; }
+.store-group legend { font-weight: 600; padding: 0 4px; }
+.store-group .check small { color: var(--muted); }
 .scanner { position: fixed; inset: 0; z-index: 20; background: #000; display: flex; align-items: center; justify-content: center; }
 .scanner video { width: 100%; height: 100%; object-fit: cover; }
 .scan-frame { position: absolute; width: min(85vw, 85vh, 420px); aspect-ratio: 1; border: 3px solid #fff; border-radius: 16px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); }
@@ -209,7 +223,7 @@ button.small { min-height: 34px; padding: 0 10px; font-size: .8rem; }
 .chips button[aria-selected=true] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 
 nav { position: fixed; inset: auto 0 0; z-index: 6; background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom, 0px); padding-left: max(8px, env(safe-area-inset-left, 0px)); padding-right: max(8px, env(safe-area-inset-right, 0px)); }
-#tabs { max-width: 560px; margin: 0 auto; display: grid; grid-template-columns: repeat(5, 1fr); }
+#tabs { max-width: 560px; margin: 0 auto; display: grid; grid-template-columns: repeat(6, 1fr); }
 #tabs button { min-height: 58px; font-size: .78rem; font-weight: 500; color: var(--muted); padding: 0 2px; border-radius: 0; border-top: 3px solid transparent; }
 #tabs button[aria-current=page] { color: var(--accent); border-top-color: var(--accent); font-weight: 600; }
 #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(72px + env(safe-area-inset-bottom, 0px)); z-index: 7; background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 10px; max-width: calc(100% - 32px); font-weight: 500; }
